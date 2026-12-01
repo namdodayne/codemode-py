@@ -1,6 +1,8 @@
 # py-codemode
 
-**A custom agent skill for building Python CLIs with Code Mode.**
+> A custom agent skill for building Python CLIs with Code Mode.
+
+[Install](#install-the-skill) · [Use](#use) · [Credentials](#credentials) · [Test](#test)
 
 Give an agent a Python API and let it build a small CLI, a host-side client, and a sandbox runner. The agent writes `async def main(api)` to compose calls, while the host manages the API credentials.
 
@@ -11,6 +13,10 @@ Agent Python code → sandbox → allowed API calls → host client → API
 ```
 
 The skill provides templates rather than a ready-made API integration.
+
+- **Compose:** combine multiple API calls in one Python function.
+- **Discover:** load operation signatures on demand with `describe`.
+- **Control:** allowlist operations and keep credentials in the host environment.
 
 The default process sandbox filters environment variables, but it can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
 
