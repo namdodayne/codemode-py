@@ -13,7 +13,7 @@ The agent sees three things only:
 - `<tool> describe` for signatures, fetched on demand.
 - `<tool> run_code < main.py` for multi-step work.
 
-Results and captured `logs` are truncated past 24 000 characters. The templates also enforce timeout (0 < t <= 300 seconds), 200 calls, 4 MB per line, 16 MB total protocol output, bounded stderr, and argument previews in the audit trail.
+Results and captured `logs` are truncated past 24 000 characters (logs are capped while running). The templates also enforce timeout (0 < t <= 300 seconds), 200 calls, 4 MB per line, 16 MB total protocol output, bounded stderr, and argument previews in the audit trail. The timeout also holds when a host op hangs. The process sandbox gets only `PATH` and `HOME`; `DOCKER_*` goes only to the docker CLI.
 
 ## Steps
 

@@ -1,4 +1,5 @@
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +10,9 @@ import codemode
 class Client:
     def echo(self, value):
         return value
+
+    def hang(self):
+        time.sleep(5)
 
     def broken(self):
         raise OSError('private detail')
@@ -57,6 +61,25 @@ class CodeModeTests(unittest.TestCase):
         with patch.object(codemode, 'sandbox_command', return_value=[sys.executable, '-c', 'import sys; sys.stderr.write("x" * 1000000)']):
             out = codemode.run_code(Client(), 'x')
         self.assertLessEqual(len(out['message']), codemode.MAX_STDERR)
+
+    def test_process_env_has_no_docker_or_secret(self):
+        code = 'import os\nasync def main(api):\n    return sorted(os.environ)'
+        with patch.dict('os.environ', {'DOCKER_HOST': 'tcp://x', 'MY_SECRET': 's'}):
+            out = self.run_code(code)
+        self.assertFalse([k for k in out['result'] if k.startswith('DOCKER_') or k == 'MY_SECRET'], out)
+
+    def test_hung_binding_call_times_out(self):
+        start = time.monotonic()
+        with patch.dict('os.environ', {'CODEMODE_SANDBOX': 'process'}), patch.object(codemode, 'OPS', ('hang',)):
+            out = codemode.run_code(Client(), 'async def main(api):\n    await api.hang()', timeout=1)
+        self.assertEqual(out['error'], 'Timeout')
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_logs_bounded_while_running(self):
+        out = self.run_code('async def main(api):\n    for i in range(200000):\n        print("line", i)')
+        self.assertEqual(out['status'], 'completed')
+        self.assertLess(len(out['logs']), 25000)
+        self.assertIn('[logs truncated', out['logs'])
 
     def test_missing_docker(self):
         with patch.object(codemode, 'sandbox_command', return_value=['/nonexistent/docker']):

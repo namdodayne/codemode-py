@@ -1,12 +1,33 @@
 """Runner trong sandbox: chỉ stdlib; nhận code qua stdin, gọi host bằng từng dòng JSON."""
 import asyncio
-import io
 import json
 import sys
 
 LIMIT = 24000
 proto_in, proto_out = sys.stdin, sys.stdout
-logs = io.StringIO()
+
+
+class Logs:
+    """Giữ tối đa LIMIT ký tự ngay khi chạy; phần sau chỉ đếm."""
+    def __init__(self):
+        self.parts, self.size, self.dropped = [], 0, 0
+
+    def write(self, text):
+        keep = text[:max(0, LIMIT - self.size)]
+        self.parts.append(keep)
+        self.size += len(keep)
+        self.dropped += len(text) - len(keep)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        text = ''.join(self.parts)
+        return text + f'\n...[logs truncated, {self.dropped} chars dropped]' if self.dropped else text
+
+
+logs = Logs()
 sys.stdout = sys.stderr = logs
 
 
@@ -31,8 +52,7 @@ class Api:
 
 
 def captured():
-    text = logs.getvalue()
-    return text if len(text) <= LIMIT else text[:LIMIT] + '\n...[logs truncated]'
+    return logs.getvalue()
 
 
 def run():

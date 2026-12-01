@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -42,6 +43,12 @@ def sandbox_command(name: str) -> list[str]:
             '--memory-swap', '256m', '--cpus', '1', '--pids-limit', '64', image, 'python', '-I', '-c', BOOTSTRAP]
 
 
+def sandbox_env(docker: bool) -> dict:
+    """Env tối thiểu: DOCKER_* chỉ cho docker CLI, không bao giờ cho process sandbox."""
+    keep = {'PATH', 'HOME'} | ({'SYSTEMROOT', 'TEMP', 'TMP'} if os.name == 'nt' else set())
+    return {k: v for k, v in os.environ.items() if k.upper() in keep or (docker and k.startswith('DOCKER_'))}
+
+
 def _call(binding, op, args):
     if op not in OPS:
         raise ValueError(f'Op not allowed: {op}')
@@ -57,8 +64,9 @@ def run_code(binding, code: str, *, timeout: float = 60) -> dict:
     image = os.environ.get('CODEMODE_IMAGE', 'python:3.12-slim')
     command = sandbox_command(name)
     docker = command[0] == 'docker'
-    env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME') or k.startswith('DOCKER_')}
-    calls, timed_out, stderr, finished = [], threading.Event(), bytearray(), False
+    env = sandbox_env(docker)
+    calls, timed_out, stderr = [], threading.Event(), bytearray()
+    deadline = time.monotonic() + timeout if isinstance(timeout, (int, float)) else 0
 
     def error(kind, message):
         return {'status': 'error', 'error': kind, 'message': message, 'logs': '', 'calls': calls}
@@ -127,20 +135,30 @@ def run_code(binding, code: str, *, timeout: float = 60) -> dict:
                     if not isinstance(message[key], dict):
                         return error('ProtocolError', f'{key} must be a JSON object')
                     # Dòng kết quả đầy đủ thắng timer bắn cùng lúc.
-                    finished = True
                     return {**message[key], 'status': status, 'calls': calls}
             if timed_out.is_set():
                 return error('Timeout', f'Exceeded {timeout}s')
             if len(calls) >= MAX_CALLS:
                 return error('ProtocolError', 'Too many calls')
             op, args = message.get('call'), message.get('args')
-            try:
-                reply = {'ok': _call(binding, op, args)}
-            except ERRORS as exc:
-                reply = {'error': {'type': type(exc).__name__, 'message': str(exc)}}
-            except Exception:
-                # Lỗi nội bộ (asyncpg, mạng...) không lộ chi tiết vào sandbox.
-                reply = {'error': {'type': 'SourceError', 'message': 'request failed'}}
+            box = {}
+
+            def work():
+                try:
+                    box['reply'] = {'ok': _call(binding, op, args)}
+                except ERRORS as exc:
+                    box['reply'] = {'error': {'type': type(exc).__name__, 'message': str(exc)}}
+                except Exception:
+                    # Lỗi nội bộ (asyncpg, mạng...) không lộ chi tiết vào sandbox.
+                    box['reply'] = {'error': {'type': 'SourceError', 'message': 'request failed'}}
+            # shortcut: a hung call thread lingers (daemon) until process exit; fine for a one-shot CLI.
+            worker = threading.Thread(target=work, daemon=True)
+            worker.start()
+            worker.join(max(0, deadline - time.monotonic()))
+            if worker.is_alive() or timed_out.is_set():
+                kill()
+                return error('Timeout', f'Exceeded {timeout}s')
+            reply = box['reply']
             preview = json.dumps(args, ensure_ascii=False, default=str)
             calls.append({'op': op, 'args': args if len(preview) <= 1000 else preview[:1000] + '...', 'ok': 'ok' in reply})
             send(reply)
@@ -148,8 +166,8 @@ def run_code(binding, code: str, *, timeout: float = 60) -> dict:
         return error('Timeout', f'Exceeded {timeout}s') if timed_out.is_set() else error('ProtocolError', str(exc))
     finally:
         timer.cancel()
-        if not finished:
-            docker_kill()
+        # Kể cả sau done/fail sạch: bảo đảm container đã bị xoá.
+        docker_kill()
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 proc.kill()
