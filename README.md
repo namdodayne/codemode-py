@@ -1,6 +1,16 @@
-# Python Code Mode
+# py-codemode
 
-A reusable agent skill for building Python CLIs with Code Mode. An agent writes `async def main(api)` to combine API calls; the host owns the API client and its credentials. The design draws on Cloudflare Code Mode and the CLI-Anything workflow.
+**A custom agent skill for building Python CLIs with Code Mode.**
+
+Give an agent a Python API and let it build a small CLI, a host-side client, and a sandbox runner. The agent writes `async def main(api)` to compose calls, while the host manages the API credentials.
+
+The approach is inspired by [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode-mcp/) and [Anthropic's code execution for agents](https://www.anthropic.com/research/code-execution-with-mcp), alongside the CLI-Anything workflow. This is an independent Python implementation, not an official Cloudflare or Anthropic project.
+
+```text
+Agent Python code → sandbox → allowed API calls → host client → API
+```
+
+The skill provides templates rather than a ready-made API integration.
 
 The default process sandbox filters environment variables, but it can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
 
