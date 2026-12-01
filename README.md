@@ -6,6 +6,10 @@
 
 Build a CLI once. Let your agent compose API calls in Python.
 
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![Agent skill](https://img.shields.io/badge/Agent_skill-Claude_Code_%7C_Codex-7957D5)
+![Sandbox](https://img.shields.io/badge/Sandbox-process_%7C_Docker-2496ED?logo=docker&logoColor=white)
+
 [Install](#install-the-skill) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Use](#use) &nbsp;·&nbsp; [Security](#security--credentials)
 
 </div>
@@ -26,9 +30,9 @@ The skill provides templates rather than a ready-made API integration.
 
 | | What you get |
 | --- | --- |
-| **Compose** | Combine API calls in a single Python function. |
-| **Discover** | Load operation signatures on demand with `describe`. |
-| **Control** | Allowlist operations and keep credentials in the host environment. |
+| 🧩 **Compose** | Combine API calls in a single Python function. |
+| 🔎 **Discover** | Load operation signatures on demand with `describe`. |
+| 🔐 **Control** | Allowlist operations and keep credentials in the host environment. |
 
 > [!IMPORTANT]
 > The default process sandbox filters environment variables, but can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
@@ -45,13 +49,18 @@ ln -s "$PWD/skills/py-codemode" ~/.claude/skills/py-codemode
 ln -s "$PWD/skills/py-codemode" ~/.agents/skills/py-codemode
 ```
 
-Windows PowerShell, from the repository directory:
+<details>
+<summary>🪟 Windows PowerShell</summary>
+
+Run from the repository directory:
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.claude\skills", "$HOME\.agents\skills" | Out-Null
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\py-codemode" -Target "$PWD\skills\py-codemode"
 New-Item -ItemType Junction -Path "$HOME\.agents\skills\py-codemode" -Target "$PWD\skills\py-codemode"
 ```
+
+</details>
 
 ## Use
 
