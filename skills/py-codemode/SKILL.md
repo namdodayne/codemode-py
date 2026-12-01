@@ -27,13 +27,13 @@ Results and captured `logs` are truncated past 24 000 characters (logs are cappe
    - Raise `SourceError` for upstream failures, with no secret in the message.
    - Return plain JSON-able data.
 3. **CLI and Code Mode.** Copy `templates/codemode.py`, `templates/sandbox_runner.py` and `templates/__main__.py` into the package.
-   - Fill in `OPS` and `ERRORS`.
+   - Fill in `OPS` and `ERRORS`; exception messages in `ERRORS` must never contain secrets.
    - Add `[project.scripts] <tool> = "<pkg>.__main__:main"`.
    - Done when `<tool> describe` lists every op.
 4. **Secrets.** Install a wrapper at `~/.local/bin/<tool>` that loads each secret with `kc-get` and then runs `exec uv run --project <repo> <tool> "$@"` (pattern from the `secrets-env` skill).
    - Done when the agent shell has no secret var set and the wrapper call works.
 5. **Sandbox level.** The default is a local process with a secret-free env.
-   - That process still has network and file access, which is enough for your own automation.
+   - That process can access the user’s files, network, and secret-store tools such as `kc-get`; use it only for trusted code.
    - Set `CODEMODE_SANDBOX=docker` in the wrapper when code may handle untrusted text (logs, tickets, web pages). That gives `--network none` and a read-only container.
    - Docker needs a one-time `docker pull python:3.12-slim`.
 6. **Tests.** Write tests that mock `Client` methods and run `run_code` through the process sandbox.

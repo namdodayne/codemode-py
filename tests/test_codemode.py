@@ -81,6 +81,20 @@ class CodeModeTests(unittest.TestCase):
         self.assertLess(len(out['logs']), 25000)
         self.assertIn('[logs truncated', out['logs'])
 
+    def test_invalid_mode_and_timeout(self):
+        with patch.dict('os.environ', {'CODEMODE_SANDBOX': 'Docker'}):
+            self.assertEqual(codemode.run_code(Client(), '')['error'], 'ValueError')
+        self.assertEqual(self.run_code('', timeout='bad')['error'], 'ValueError')
+
+    def test_unserializable_result_reports_error(self):
+        out = self.run_code('async def main(api):\n    a = []\n    a.append(a)\n    return a')
+        self.assertEqual(out['error'], 'ValueError')
+        self.assertIn('Circular', out['message'])
+
+    def test_subprocess_stdout_does_not_corrupt_protocol(self):
+        out = self.run_code('import subprocess, sys\nasync def main(api):\n    subprocess.run([sys.executable, "-c", "print(123)"])\n    return 42')
+        self.assertEqual(out.get('result'), 42, out)
+
     def test_missing_docker(self):
         with patch.object(codemode, 'sandbox_command', return_value=['/nonexistent/docker']):
             self.assertEqual(codemode.run_code(Client(), '')['error'], 'SandboxError')

@@ -35,7 +35,10 @@ def describe(binding, op: str | None = None) -> str:
 
 
 def sandbox_command(name: str) -> list[str]:
-    if os.environ.get('CODEMODE_SANDBOX') != 'docker':
+    mode = os.environ.get('CODEMODE_SANDBOX', 'process')
+    if mode not in ('process', 'docker'):
+        raise ValueError('CODEMODE_SANDBOX must be process or docker')
+    if mode == 'process':
         return [sys.executable, '-I', '-c', BOOTSTRAP]
     image = os.environ.get('CODEMODE_IMAGE', 'python:3.12-slim')
     return ['docker', 'run', '--rm', '-i', '--pull', 'never', '--name', name, '--network', 'none', '--read-only',
@@ -62,9 +65,6 @@ def run_code(binding, code: str, *, timeout: float = 60) -> dict:
     """Chạy code định nghĩa async def main(api); trả completed/error kèm result, logs, calls."""
     name = f'codemode-{uuid.uuid4()}'
     image = os.environ.get('CODEMODE_IMAGE', 'python:3.12-slim')
-    command = sandbox_command(name)
-    docker = command[0] == 'docker'
-    env = sandbox_env(docker)
     calls, timed_out, stderr = [], threading.Event(), bytearray()
     deadline = time.monotonic() + timeout if isinstance(timeout, (int, float)) else 0
 
@@ -72,10 +72,15 @@ def run_code(binding, code: str, *, timeout: float = 60) -> dict:
         return {'status': 'error', 'error': kind, 'message': message, 'logs': '', 'calls': calls}
 
     try:
-        if not 0 < timeout <= 300:
+        if not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
             return error('ValueError', 'timeout must be in (0, 300]')
+        command = sandbox_command(name)
+        docker = command[0] == 'docker'
+        env = sandbox_env(docker)
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    except (OSError, TypeError, ValueError) as exc:
+    except ValueError as exc:
+        return error('ValueError', str(exc))
+    except (OSError, TypeError) as exc:
         return error('SandboxError', str(exc))
 
     def drain():

@@ -1,17 +1,14 @@
 # Python Code Mode
 
-Skill `py-codemode` giúp agent dựng một CLI Python có Code Mode. Agent viết một hàm `async def main(api)` để gọi nhiều API trong một lần chạy. Code của agent chạy trong sandbox không có secret; secret chỉ nằm ở process host.
+A reusable agent skill for building Python CLIs with Code Mode. An agent writes `async def main(api)` to combine API calls; the host owns the API client and its credentials. The design draws on Cloudflare Code Mode and the CLI-Anything workflow.
 
-## Cài skill
+The default process sandbox filters environment variables, but it can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
 
-Link thư mục skill (đừng copy), để `git pull` là skill được cập nhật.
+## Install the skill
 
-| Agent | Thư mục skill |
-| --- | --- |
-| Claude Code | `~/.claude/skills/` |
-| Codex | `~/.agents/skills/` |
+Clone this repository, then link the skill so updates are picked up automatically.
 
-macOS / Linux, chạy trong thư mục repo:
+macOS / Linux, from the repository directory:
 
 ```sh
 mkdir -p ~/.claude/skills ~/.agents/skills
@@ -19,7 +16,7 @@ ln -s "$PWD/skills/py-codemode" ~/.claude/skills/py-codemode
 ln -s "$PWD/skills/py-codemode" ~/.agents/skills/py-codemode
 ```
 
-Windows PowerShell, chạy trong thư mục repo:
+Windows PowerShell, from the repository directory:
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.claude\skills", "$HOME\.agents\skills" | Out-Null
@@ -27,71 +24,30 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\py-codemode" -Target "$P
 New-Item -ItemType Junction -Path "$HOME\.agents\skills\py-codemode" -Target "$PWD\skills\py-codemode"
 ```
 
-## Ví dụ
+## Use
 
-Nhờ agent: "dựng CLI `weather` có Code Mode cho API thời tiết". Agent sao chép template, viết `Client` và khai báo `OPS = ('forecast',)`:
+Ask your agent to build a Python CLI with Code Mode for an API. It will copy the templates, implement a client, define the allowed operations, and create a wrapper that loads credentials from your secret store.
+
+The resulting CLI supports individual operations, `describe`, and multi-step code:
 
 ```python
-class Client:
-    def forecast(self, city: str) -> dict:
-        """Dự báo hôm nay cho một thành phố."""
-        return {'city': city, 'temp_c': 31}
-```
-
-Agent gọi một lần nhiều bước:
-
-```sh
-weather run_code <<'EOF2'
 async def main(api):
-    hn = await api.forecast(city='Hanoi')
-    sg = await api.forecast(city='Saigon')
-    print('đã gọi 2 lần')
-    return {'nóng hơn': max(hn, sg, key=lambda x: x['temp_c'])['city']}
-EOF2
+    hanoi = await api.forecast(city='Hanoi')
+    saigon = await api.forecast(city='Saigon')
+    print('Fetched both forecasts')
+    return {'hanoi': hanoi, 'saigon': saigon}
 ```
 
-Kết quả JSON:
+Run it with `weather run_code < forecast.py`. The response includes the result, captured logs, and an audit trail of calls.
 
-```json
-{"result": {"nóng hơn": "Hanoi"}, "logs": "đã gọi 2 lần\n", "status": "completed",
- "calls": [{"op": "forecast", "args": {"city": "Hanoi"}, "ok": true},
-           {"op": "forecast", "args": {"city": "Saigon"}, "ok": true}]}
-```
+## Credentials
 
-## Wrapper lấy secret
+Load credentials in a wrapper immediately before launching the CLI; do not export them in the agent's shell. Choose your platform's secret store: macOS Keychain (`security` or `kc-get`), Linux Secret Service (`secret-tool`), or Windows PowerShell SecretManagement. Follow the `secrets-env` skill when available. Ensure exception messages returned to the sandbox never contain credentials.
 
-Không để token trong shell của agent. Tạo wrapper trong một thư mục có trong `PATH` (ví dụ `~/.local/bin`): wrapper lấy secret từ kho của máy rồi chạy CLI. Thay `/path/to/weather` bằng đường dẫn repo thật.
-
-**macOS** (Keychain), file `~/.local/bin/weather`:
+## Test
 
 ```sh
-#!/bin/sh
-export WEATHER_TOKEN="$(security find-generic-password -s weather -a WEATHER_TOKEN -w)"
-exec uv run --project /path/to/weather weather "$@"
+python3 -m unittest discover -s tests -v
 ```
 
-Lưu secret: `security add-generic-password -s weather -a WEATHER_TOKEN -w`.
-
-**Linux** (`secret-tool`), file `~/.local/bin/weather`:
-
-```sh
-#!/bin/sh
-export WEATHER_TOKEN="$(secret-tool lookup service weather account WEATHER_TOKEN)"
-exec uv run --project /path/to/weather weather "$@"
-```
-
-Lưu secret: `secret-tool store --label=WEATHER_TOKEN service weather account WEATHER_TOKEN`. Trên macOS và Linux, cấp quyền chạy: `chmod +x ~/.local/bin/weather`.
-
-**Windows** (PowerShell SecretManagement), file `weather.ps1`:
-
-```powershell
-$env:WEATHER_TOKEN = Get-Secret -Name weather-WEATHER_TOKEN -AsPlainText
-uv run --project C:\path\to\weather weather @args
-exit $LASTEXITCODE
-```
-
-Cài module một lần: `Install-Module Microsoft.PowerShell.SecretManagement, Microsoft.PowerShell.SecretStore`. Lưu secret: `Set-Secret -Name weather-WEATHER_TOKEN`.
-
-## Thêm
-
-Sandbox, giới hạn, image Docker và CI: xem [chi tiết kỹ thuật](docs/technical.md). Chạy kiểm thử: `python3 -m unittest discover -s tests -v`.
+The Docker test requires a running Docker daemon and the `python:3.12-slim` image. Run tests manually before pushing. See [technical details](docs/technical.md) for limits and sandbox behavior.

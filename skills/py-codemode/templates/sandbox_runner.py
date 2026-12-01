@@ -1,10 +1,13 @@
 """Runner trong sandbox: chỉ stdlib; nhận code qua stdin, gọi host bằng từng dòng JSON."""
 import asyncio
 import json
+import os
 import sys
 
 LIMIT = 24000
-proto_in, proto_out = sys.stdin, sys.stdout
+proto_in = sys.stdin
+proto_out = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", buffering=1)
+os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
 
 
 class Logs:
@@ -14,7 +17,8 @@ class Logs:
 
     def write(self, text):
         keep = text[:max(0, LIMIT - self.size)]
-        self.parts.append(keep)
+        if keep:
+            self.parts.append(keep)
         self.size += len(keep)
         self.dropped += len(text) - len(keep)
         return len(text)
@@ -60,11 +64,11 @@ def run():
         scope = {'__name__': 'sandbox'}
         exec(compile(json.loads(proto_in.readline())['code'], '<code>', 'exec'), scope)
         result = asyncio.run(scope['main'](Api()))
+        text = json.dumps(result, ensure_ascii=False, default=str)
     except BaseException as exc:
         send({'fail': {'error': type(exc).__name__, 'message': str(exc), 'logs': captured()}})
         return
     done = {'result': result, 'logs': captured()}
-    text = json.dumps(result, ensure_ascii=False, default=str)
     if len(text) > LIMIT:
         done.update(result=text[:LIMIT], truncated=True)
     send({'done': done})
