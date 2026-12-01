@@ -6,4 +6,4 @@ Mặc định `CODEMODE_SANDBOX=process` chạy Python với môi trường đã
 
 Timeout phải lớn hơn 0 và không quá 300 giây. Host giới hạn 200 lời gọi, 4 MB mỗi dòng, 16 MB tổng đầu ra và giữ tối đa 64 KB stderr; audit cắt ngắn tham số vượt 1000 ký tự. Runner cắt kết quả và logs ở khoảng 24.000 ký tự. Các giới hạn này giảm tài nguyên và lượng token, không biến process sandbox thành cơ chế cô lập bảo mật mạnh.
 
-Kiểm thử dùng stdlib và process sandbox; test Docker chỉ chạy khi Docker sẵn sàng và image có sẵn. CI chạy trên GitHub Actions (`ubuntu-latest`, Python 3.12), xem `.github/workflows/test.yml`.
+Kiểm thử dùng stdlib và process sandbox; test Docker chỉ chạy khi Docker sẵn sàng và image có sẵn. Không dùng CI runner: chạy `python3 -m unittest discover -s tests` trước khi push.
