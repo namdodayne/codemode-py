@@ -22,7 +22,10 @@ def main():
         if not isinstance(arguments, dict):
             raise ValueError('arguments must be a JSON object')
         if args.operation == 'run_code':
-            result = run_code(Client(), sys.stdin.read(), timeout=float(arguments.get('timeout', 60)))
+            timeout = float(arguments.get('timeout', 60))
+            if not 0 < timeout <= 300:
+                raise ValueError('timeout must be in (0, 300]')
+            result = run_code(Client(), sys.stdin.read(), timeout=timeout)
             print(json.dumps(result, ensure_ascii=False, default=str))
             return 0 if result['status'] == 'completed' else 1
         if args.operation == 'describe':

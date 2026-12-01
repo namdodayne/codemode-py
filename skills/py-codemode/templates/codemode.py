@@ -1,28 +1,27 @@
-"""Code Mode host: run agent-written `async def main(api)` in a sandbox without secrets.
-
-Copy into <package>/codemode.py next to sandbox_runner.py. Set OPS to the binding's
-public method names and ERRORS to the exceptions that are safe to show the sandbox.
-"""
+"""Run agent code in a secret-free sandbox; the host holds the API binding."""
 import asyncio
+import contextlib
 import inspect
 import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import uuid
 from pathlib import Path
 
-OPS: tuple[str, ...] = ()  # e.g. ('vpn_user', 'jira_search'); the sandbox can call only these
-ERRORS: tuple[type[Exception], ...] = (ValueError, TypeError)  # add the package's ConfigError, SourceError
+OPS: tuple[str, ...] = ()  # Fill in allowed binding methods.
+ERRORS: tuple[type[Exception], ...] = (ValueError, TypeError)  # Add safe package exceptions.
 BOOTSTRAP = "import sys,json;exec(json.loads(sys.stdin.readline())['runner'],{'__name__':'__main__'})"
 RUNNER = (Path(__file__).parent / 'sandbox_runner.py').read_text()
 MAX_LINE = 4 * 1024 * 1024
+MAX_READ = 16 * 1024 * 1024
+MAX_STDERR = 64 * 1024
+MAX_CALLS = 200
 
 
 def describe(binding, op: str | None = None) -> str:
-    """Return `async def` stubs (signature + docstring) for every op, or one op."""
+    """Stub async def của các hàm tra cứu, hoặc của một op."""
     if op is not None and op not in OPS:
         raise ValueError(f'Unknown op: {op}')
     stubs = []
@@ -35,13 +34,12 @@ def describe(binding, op: str | None = None) -> str:
 
 
 def sandbox_command(name: str) -> list[str]:
-    """Docker without network when CODEMODE_SANDBOX=docker; otherwise a local process with no secrets in env."""
     if os.environ.get('CODEMODE_SANDBOX') != 'docker':
         return [sys.executable, '-I', '-c', BOOTSTRAP]
     image = os.environ.get('CODEMODE_IMAGE', 'python:3.12-slim')
     return ['docker', 'run', '--rm', '-i', '--pull', 'never', '--name', name, '--network', 'none', '--read-only',
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '65534:65534', '--memory', '256m',
-            '--pids-limit', '64', image, 'python', '-I', '-c', BOOTSTRAP]
+            '--memory-swap', '256m', '--cpus', '1', '--pids-limit', '64', image, 'python', '-I', '-c', BOOTSTRAP]
 
 
 def _call(binding, op, args):
@@ -54,63 +52,110 @@ def _call(binding, op, args):
 
 
 def run_code(binding, code: str, *, timeout: float = 60) -> dict:
-    """Run code defining `async def main(api)`; return {status: completed|error, result|error, logs, calls}."""
+    """Chạy code định nghĩa async def main(api); trả completed/error kèm result, logs, calls."""
     name = f'codemode-{uuid.uuid4()}'
+    image = os.environ.get('CODEMODE_IMAGE', 'python:3.12-slim')
     command = sandbox_command(name)
     docker = command[0] == 'docker'
-    # Only these variables reach the sandbox process; secrets stay in this process.
     env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME') or k.startswith('DOCKER_')}
-    calls, timed_out = [], threading.Event()
-    with tempfile.TemporaryFile() as stderr:
-        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, env=env)
+    calls, timed_out, stderr, finished = [], threading.Event(), bytearray(), False
 
-        def kill():
-            timed_out.set()
-            if docker:
+    def error(kind, message):
+        return {'status': 'error', 'error': kind, 'message': message, 'logs': '', 'calls': calls}
+
+    try:
+        if not 0 < timeout <= 300:
+            return error('ValueError', 'timeout must be in (0, 300]')
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    except (OSError, TypeError, ValueError) as exc:
+        return error('SandboxError', str(exc))
+
+    def drain():
+        # Giữ 64 KB đầu, đọc bỏ phần còn lại để child không bị chặn.
+        while chunk := proc.stderr.read1(65536):
+            stderr.extend(chunk[:MAX_STDERR - len(stderr)])
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+
+    def docker_kill():
+        if docker:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
                 subprocess.run(['docker', 'kill', name], capture_output=True, timeout=10, check=False)
+
+    def kill():
+        timed_out.set()
+        docker_kill()
+        with contextlib.suppress(OSError):
             proc.kill()
 
-        timer = threading.Timer(timeout, kill)  # deadline for the whole run, even a silent infinite loop
-        timer.start()
+    # Hạn chót cho cả lần chạy, kể cả khi code im lặng lặp vô hạn.
+    timer = threading.Timer(timeout, kill)
+    timer.start()
 
-        def send(message):
-            proc.stdin.write(json.dumps(message, ensure_ascii=False, default=str).encode() + b'\n')
-            proc.stdin.flush()
+    def send(message):
+        proc.stdin.write(json.dumps(message, ensure_ascii=False, default=str).encode() + b'\n')
+        proc.stdin.flush()
 
-        def error(kind, message):
-            return {'status': 'error', 'error': kind, 'message': message, 'logs': '', 'calls': calls}
-
-        try:
-            send({'runner': RUNNER})
-            send({'code': code})
-            while True:
-                line = proc.stdout.readline(MAX_LINE + 1)
+    try:
+        send({'runner': RUNNER})
+        send({'code': code})
+        total = 0
+        while True:
+            line = proc.stdout.readline(MAX_LINE + 1)
+            if not line:
                 if timed_out.is_set():
                     return error('Timeout', f'Exceeded {timeout}s')
-                if not line:
-                    stderr.seek(0)
-                    detail = stderr.read().decode(errors='replace').strip()
-                    if 'No such image' in detail:
-                        return error('SandboxError', f'Image missing; run: docker pull {command[-5]}')
-                    return error('SandboxError', detail or 'Sandbox exited without result')
-                if len(line) > MAX_LINE:
-                    return error('ProtocolError', 'Line exceeds 4 MB')
+                proc.wait()
+                reader.join(5)
+                detail = stderr.decode(errors='replace').strip()
+                if 'No such image' in detail:
+                    return error('SandboxError', f'Sandbox image missing; run: docker pull {image}')
+                return error('SandboxError', detail or 'Sandbox exited without result')
+            total += len(line)
+            if len(line) > MAX_LINE:
+                return error('ProtocolError', 'Line exceeds 4 MB')
+            if total > MAX_READ:
+                return error('ProtocolError', 'Output exceeds 16 MB')
+            try:
                 message = json.loads(line)
-                if 'done' in message:
-                    return {'status': 'completed', **message['done'], 'calls': calls}
-                if 'fail' in message:
-                    return {'status': 'error', **message['fail'], 'calls': calls}
-                op, args = message.get('call'), message.get('args')
-                try:
-                    reply = {'ok': _call(binding, op, args)}
-                except ERRORS as exc:
-                    reply = {'error': {'type': type(exc).__name__, 'message': str(exc)}}
-                calls.append({'op': op, 'args': args, 'ok': 'ok' in reply})
-                send(reply)
-        except (BrokenPipeError, json.JSONDecodeError) as exc:
-            return error('Timeout', f'Exceeded {timeout}s') if timed_out.is_set() else error('ProtocolError', str(exc))
-        finally:
-            timer.cancel()
-            if proc.poll() is None:
+            except json.JSONDecodeError as exc:
+                return error('Timeout', f'Exceeded {timeout}s') if timed_out.is_set() else error('ProtocolError', str(exc))
+            if not isinstance(message, dict):
+                return error('ProtocolError', 'Message must be a JSON object')
+            for key, status in (('done', 'completed'), ('fail', 'error')):
+                if key in message:
+                    if not isinstance(message[key], dict):
+                        return error('ProtocolError', f'{key} must be a JSON object')
+                    # Dòng kết quả đầy đủ thắng timer bắn cùng lúc.
+                    finished = True
+                    return {**message[key], 'status': status, 'calls': calls}
+            if timed_out.is_set():
+                return error('Timeout', f'Exceeded {timeout}s')
+            if len(calls) >= MAX_CALLS:
+                return error('ProtocolError', 'Too many calls')
+            op, args = message.get('call'), message.get('args')
+            try:
+                reply = {'ok': _call(binding, op, args)}
+            except ERRORS as exc:
+                reply = {'error': {'type': type(exc).__name__, 'message': str(exc)}}
+            except Exception:
+                # Lỗi nội bộ (asyncpg, mạng...) không lộ chi tiết vào sandbox.
+                reply = {'error': {'type': 'SourceError', 'message': 'request failed'}}
+            preview = json.dumps(args, ensure_ascii=False, default=str)
+            calls.append({'op': op, 'args': args if len(preview) <= 1000 else preview[:1000] + '...', 'ok': 'ok' in reply})
+            send(reply)
+    except Exception as exc:
+        return error('Timeout', f'Exceeded {timeout}s') if timed_out.is_set() else error('ProtocolError', str(exc))
+    finally:
+        timer.cancel()
+        if not finished:
+            docker_kill()
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
                 proc.kill()
-            proc.communicate()
+        for pipe in (proc.stdin, proc.stdout):
+            with contextlib.suppress(OSError):
+                pipe.close()
+        proc.wait()
+        reader.join(5)
+        proc.stderr.close()

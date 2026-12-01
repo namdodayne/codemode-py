@@ -30,15 +30,20 @@ class Api:
         return call
 
 
+def captured():
+    text = logs.getvalue()
+    return text if len(text) <= LIMIT else text[:LIMIT] + '\n...[logs truncated]'
+
+
 def run():
     try:
         scope = {'__name__': 'sandbox'}
         exec(compile(json.loads(proto_in.readline())['code'], '<code>', 'exec'), scope)
         result = asyncio.run(scope['main'](Api()))
     except BaseException as exc:
-        send({'fail': {'error': type(exc).__name__, 'message': str(exc), 'logs': logs.getvalue()}})
+        send({'fail': {'error': type(exc).__name__, 'message': str(exc), 'logs': captured()}})
         return
-    done = {'result': result, 'logs': logs.getvalue()}
+    done = {'result': result, 'logs': captured()}
     text = json.dumps(result, ensure_ascii=False, default=str)
     if len(text) > LIMIT:
         done.update(result=text[:LIMIT], truncated=True)
