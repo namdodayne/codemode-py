@@ -1,8 +1,18 @@
+<div align="center">
+
 # py-codemode
 
-> A custom agent skill for building Python CLIs with Code Mode.
+**A custom agent skill for Python Code Mode**
 
-[Install](#install-the-skill) · [Use](#use) · [Credentials](#credentials) · [Test](#test)
+Build a CLI once. Let your agent compose API calls in Python.
+
+[Install](#install-the-skill) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Use](#use) &nbsp;·&nbsp; [Security](#security--credentials)
+
+</div>
+
+---
+
+## How it works
 
 Give an agent a Python API and let it build a small CLI, a host-side client, and a sandbox runner. The agent writes `async def main(api)` to compose calls, while the host manages the API credentials.
 
@@ -14,11 +24,14 @@ Agent Python code → sandbox → allowed API calls → host client → API
 
 The skill provides templates rather than a ready-made API integration.
 
-- **Compose:** combine multiple API calls in one Python function.
-- **Discover:** load operation signatures on demand with `describe`.
-- **Control:** allowlist operations and keep credentials in the host environment.
+| | What you get |
+| --- | --- |
+| **Compose** | Combine API calls in a single Python function. |
+| **Discover** | Load operation signatures on demand with `describe`. |
+| **Control** | Allowlist operations and keep credentials in the host environment. |
 
-The default process sandbox filters environment variables, but it can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
+> [!IMPORTANT]
+> The default process sandbox filters environment variables, but can still access the user's files, network, and secret-store tools. Use it only for trusted code. For stronger isolation, select Docker with `CODEMODE_SANDBOX=docker`.
 
 ## Install the skill
 
@@ -56,7 +69,7 @@ async def main(api):
 
 Run it with `weather run_code < forecast.py`. The response includes the result, captured logs, and an audit trail of calls.
 
-## Credentials
+## Security & credentials
 
 Load credentials in a wrapper immediately before launching the CLI; do not export them in the agent's shell. Choose your platform's secret store: macOS Keychain (`security` or `kc-get`), Linux Secret Service (`secret-tool`), or Windows PowerShell SecretManagement. Follow the `secrets-env` skill when available. Ensure exception messages returned to the sandbox never contain credentials.
 
