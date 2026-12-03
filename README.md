@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" width="96" alt="py-codemode logo">
+
 # py-codemode
 
 **A custom agent skill for Python Code Mode**
